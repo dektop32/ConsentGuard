@@ -1,0 +1,29 @@
+# Render Blueprint: one web service (Docker) plus a managed PostgreSQL database.
+# Deploy: New > Blueprint > connect this repository. Render generates JWT_SECRET.
+# Note: the free Render Postgres tier expires after 30 days. Use a paid instance for production.
+services:
+  - type: web
+    name: consentguard
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    plan: starter
+    autoDeploy: true
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: consentguard-db
+          property: connectionString
+      - key: JWT_SECRET
+        generateValue: true
+      - key: APP_URL
+        sync: false
+      - key: SEED_DEMO_DATA
+        value: "true"
+      - key: NODE_VERSION
+        value: "20"
+
+databases:
+  - name: consentguard-db
+    databaseName: consentguard
+    plan: basic-256mb

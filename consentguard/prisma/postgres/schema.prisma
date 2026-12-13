@@ -1,0 +1,211 @@
+// ConsentGuard data model.
+
+// prisma/postgres/schema.prisma and is activated automatically when DATABASE_URL
+// starts with postgres:// or postgresql:// (see scripts/use-db.mjs).
+//
+// Enum-like columns are plain strings (validated by Zod in the app) so the
+// same logic works on SQLite and PostgreSQL. JSON payloads are stored as text.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id              String    @id @default(cuid())
+  email           String    @unique
+  name            String
+  passwordHash    String
+  role            String    @default("USER") // ADMIN | OFFICER | AUDITOR | USER
+  status          String    @default("ACTIVE") // ACTIVE | SUSPENDED | ERASED
+  city            String    @default("")
+  phone           String    @default("")
+  language        String    @default("en") // en | hi | kn
+  theme           String    @default("system")
+  notifyEmail     Boolean   @default(true)
+  notifyInApp     Boolean   @default(true)
+  failedLogins    Int       @default(0)
+  lockedUntil     DateTime?
+  lastLoginAt     DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  erasedAt        DateTime?
+
+  consents      Consent[]
+  receipts      Receipt[]
+  notifications Notification[]
+  dataRequests  DataRequest[]
+  refreshTokens RefreshToken[]
+}
+
+model Purpose {
+  id             String   @id @default(cuid())
+  code           String   @unique
+  name           String
+  description    String   // plain-language explanation shown to users
+  whyNeeded      String   // "why we need this"
+  dataCategories String   // JSON array of strings
+  retentionDays  Int      @default(365)
+  consentValidityDays Int @default(365)
+  mandatory      Boolean  @default(false)
+  active         Boolean  @default(true)
+  icon           String   @default("shield-check")
+  tone           String   @default("indigo") // indigo | teal | amber | rose | violet
+  position       Int      @default(0)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  consents Consent[]
+}
+
+model PolicyVersion {
+  id             String    @id @default(cuid())
+  version        Int       @unique
+  title          String
+  content        String    // markdown-lite text
+  status         String    @default("DRAFT") // DRAFT | PUBLISHED
+  forceReconsent Boolean   @default(false)
+  publishedAt    DateTime?
+  createdBy      String    @default("")
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+}
+
+model Consent {
+  id            String    @id @default(cuid())
+  userId        String
+  purposeId     String
+  status        String    @default("PENDING") // GRANTED | WITHDRAWN | PENDING
+  policyVersion Int       @default(1)
+  grantedAt     DateTime?
+  withdrawnAt   DateTime?
+  expiresAt     DateTime?
+  reminderSentAt DateTime?
+  updatedAt     DateTime  @updatedAt
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  purpose Purpose @relation(fields: [purposeId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, purposeId])
+  @@index([status])
+}
+
+// Append-only, hash-chained audit trail. Rows are never updated or deleted.
+model AuditLog {
+  id         String   @id @default(cuid())
+  seq        Int      @unique
+  action     String   // e.g. consent.granted, policy.published
+  actorId    String   @default("system")
+  actorRole  String   @default("SYSTEM")
+  subjectId  String   @default("")  // data principal id (pseudonymous, no PII)
+  purposeId  String   @default("")
+  summary    String   // human readable, no PII
+  payload    String   @default("{}") // JSON, no PII
+  prevHash   String
+  hash       String
+  createdAt  DateTime @default(now())
+
+  @@index([action])
+  @@index([createdAt])
+  @@index([subjectId])
+}
+
+model Receipt {
+  id            String   @id // RCP-XXXXXXXX
+  userId        String
+  purposeId     String   @default("")
+  action        String   // GRANTED | WITHDRAWN | POLICY_ACCEPTED
+  policyVersion Int
+  summary       String
+  hash          String
+  auditSeq      Int      @default(0)
+  createdAt     DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([userId])
+}
+
+model ApiKey {
+  id          String    @id @default(cuid())
+  name        String
+  prefix      String    // first chars shown in UI, e.g. cg_live_a1b2
+  keyHash     String    @unique
+  scopes      String    @default("consent:check")
+  createdById String
+  createdAt   DateTime  @default(now())
+  lastUsedAt  DateTime?
+  revokedAt   DateTime?
+}
+
+model Webhook {
+  id        String   @id @default(cuid())
+  name      String
+  url       String
+  secret    String
+  events    String   // JSON array
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+
+  deliveries WebhookDelivery[]
+}
+
+model WebhookDelivery {
+  id            String    @id @default(cuid())
+  webhookId     String
+  event         String
+  payload       String
+  status        String    @default("PENDING") // PENDING | DELIVERED | FAILED
+  attempts      Int       @default(0)
+  responseCode  Int?
+  lastError     String    @default("")
+  nextAttemptAt DateTime?
+  signature     String    @default("")
+  createdAt     DateTime  @default(now())
+  deliveredAt   DateTime?
+
+  webhook Webhook @relation(fields: [webhookId], references: [id], onDelete: Cascade)
+  @@index([webhookId])
+  @@index([status])
+}
+
+model Notification {
+  id        String   @id @default(cuid())
+  userId    String
+  kind      String   @default("info") // info | consent | policy | reminder | security
+  title     String
+  body      String
+  read      Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([userId])
+}
+
+model DataRequest {
+  id          String    @id @default(cuid())
+  userId      String
+  type        String    // ACCESS | EXPORT | ERASURE | CORRECTION
+  status      String    @default("OPEN") // OPEN | IN_PROGRESS | COMPLETED
+  note        String    @default("")
+  createdAt   DateTime  @default(now())
+  completedAt DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([userId])
+}
+
+model RefreshToken {
+  id        String    @id @default(cuid())
+  userId    String
+  tokenHash String    @unique
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([userId])
+}

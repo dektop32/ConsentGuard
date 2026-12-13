@@ -1,0 +1,40 @@
+# ConsentGuard with PostgreSQL. Start with:  docker compose up --build
+# Demo logins and the seed run automatically on first start (set SEED_DEMO_DATA=false to skip).
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: consentguard
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-consentguard}
+      POSTGRES_DB: consentguard
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U consentguard -d consentguard"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "3000:3000"
+    environment:
+      DATABASE_URL: postgresql://consentguard:${POSTGRES_PASSWORD:-consentguard}@db:5432/consentguard?schema=public
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in your shell or a .env file (16+ characters)}
+      APP_URL: ${APP_URL:-http://localhost:3000}
+      SEED_DEMO_DATA: ${SEED_DEMO_DATA:-true}
+      FRAME_ANCESTORS: ${FRAME_ANCESTORS:-'self' https:}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+volumes:
+  pgdata:
